@@ -59,7 +59,7 @@ export interface TailcoveOptions {
     context?: LogContext;
     /** Set `false` to keep the client silent — nothing is buffered or sent. Defaults to `true`. */
     enabled?: boolean;
-    /** Called when a batch fails to send. Errors are otherwise dropped silently. */
+    /** Called when a batch fails to send or `beforeSend` throws. Errors are otherwise dropped silently. */
     onError?: (error: unknown) => void;
     /** Automatic capture hooks — all off by default to avoid noise. See `installAutoCapture`. */
     captureWindowErrors?: boolean;
@@ -70,4 +70,17 @@ export interface TailcoveOptions {
     consoleSampleRate?: number;
     /** Frames kept per captured exception. Defaults to 10, matching the other clients' exception_trace_limit convention. */
     traceLimit?: number;
+    /**
+     * Mask passwords, tokens, API keys and private keys in the message and
+     * context before a line is queued. Defaults to `true`.
+     */
+    maskSecrets?: boolean;
+    /** Extra key names to treat as secret, matched as whole names without case, `-`, `_`, `.` or spaces. */
+    secretKeys?: string[];
+    /**
+     * Called with each line after masking, right before it's queued. Return
+     * the line (changed or not) to send it, or `null` to drop it. If it
+     * throws, the error goes to `onError` and the masked line is sent as it was.
+     */
+    beforeSend?: (line: LogLine) => LogLine | null;
 }

@@ -4,6 +4,7 @@ import {
     registerForLifecycleFlush,
     unregisterFromLifecycleFlush,
 } from './lifecycle.js';
+import { MASK_FAILED, maskLine, maskText, secretKeySet } from './mask.js';
 import { sendViaBeacon, sendViaFetch } from './transport.js';
 import type { LogContext, LogLevel, LogLine, TailcoveOptions } from './types.js';
 
@@ -30,6 +31,9 @@ export class Tailcove {
     private readonly globalContext: LogContext;
     private readonly enabled: boolean;
     private readonly onError?: (error: unknown) => void;
+    private readonly maskSecrets: boolean;
+    private readonly secretKeys: Set<string>;
+    private readonly beforeSend?: (line: LogLine) => LogLine | null;
 
     private buffer: LogLine[] = [];
     private timer: ReturnType<typeof setTimeout> | null = null;
@@ -44,6 +48,9 @@ export class Tailcove {
         this.globalContext = options.context ?? {};
         this.enabled = options.enabled ?? true;
         this.onError = options.onError;
+        this.maskSecrets = options.maskSecrets !== false;
+        this.secretKeys = secretKeySet(options.secretKeys);
+        this.beforeSend = options.beforeSend;
 
         registerForLifecycleFlush(this);
     }
@@ -54,20 +61,22 @@ export class Tailcove {
         }
 
         try {
-            this.buffer.push({
+            const line = this.prepare({
                 message,
                 level: normalizeLevel(level),
-                context: {
-                    ...pageContext(),
-                    ...this.globalContext,
-                    ...context,
-                },
+                context: { ...this.globalContext, ...context },
                 host:
                     typeof window !== 'undefined'
                         ? window.location.hostname
                         : '',
                 ts: new Date().toISOString(),
             });
+
+            if (line === null) {
+                return;
+            }
+
+            this.buffer.push(line);
 
             if (this.buffer.length === 1) {
                 this.scheduleFlush();
@@ -181,6 +190,71 @@ export class Tailcove {
     destroy(): void {
         this.flushOnUnload();
         unregisterFromLifecycleFlush(this);
+    }
+
+    /**
+     * Masks what the app passed in (unless maskSecrets is off), adds the
+     * client's own page fields underneath it, then runs beforeSend. The
+     * page fields aren't walked, so they arrive as the client made them;
+     * only the URL's text is masked, because a query string can carry a
+     * reset token. Returns null when the hook drops the line. If masking
+     * itself fails, the line goes out with a placeholder message and no
+     * context rather than unmasked; if the hook throws or returns something
+     * that isn't a line, the masked line is sent as it was.
+     */
+    private prepare(line: LogLine): LogLine | null {
+        const page = pageContext();
+
+        if (this.maskSecrets) {
+            try {
+                const masked = maskLine(line, this.secretKeys);
+
+                if (typeof page.url === 'string') {
+                    page.url = maskText(page.url, this.secretKeys);
+                }
+
+                line = { ...masked, context: { ...page, ...masked.context } };
+            } catch (error) {
+                this.handleError(error);
+                line = { ...line, message: MASK_FAILED, context: {} };
+            }
+        } else {
+            line = { ...line, context: { ...page, ...line.context } };
+        }
+
+        if (!this.beforeSend) {
+            return line;
+        }
+
+        try {
+            // A copy, so a hook that edits the line and then throws can't
+            // change what is sent.
+            const result = this.beforeSend({
+                ...line,
+                context: { ...line.context },
+            });
+
+            if (result === null) {
+                return null;
+            }
+
+            if (
+                typeof result === 'object' &&
+                typeof result.message === 'string'
+            ) {
+                return result;
+            }
+
+            this.handleError(
+                new TypeError(
+                    'tailcove: beforeSend must return the line or null',
+                ),
+            );
+        } catch (error) {
+            this.handleError(error);
+        }
+
+        return line;
     }
 
     private scheduleFlush(): void {
