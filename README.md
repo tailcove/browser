@@ -76,6 +76,32 @@ Captured errors use the same structured shape as every Tailcove client (`class`,
 
 `location` comes from the first stack frame, so it is only meaningful for unminified builds. Source map support is not included yet.
 
+## Secrets are masked before sending
+
+Passwords, tokens and keys are masked in the browser, before a line is queued, so they never cross the network. It's on by default and covers everything the client sends: your own calls, captured errors with their stack traces, console errors and the page URL.
+
+A context field whose name says it holds a secret, such as `password`, `api_key`, `Authorization`, `cookies` or `csrf_token`, becomes `[redacted]`. `null` and booleans are kept, so `has_password: true` still comes through. In the message and in every string in the context, the value after a secret name is masked too: `/reset?token=abc123` is sent as `/reset?token=[redacted]`, and the same goes for `"password": "..."` and `Authorization: Bearer ...`. Keys with a known format become `[key]` wherever they appear. That covers JWTs, AWS access key ids, Stripe secret keys, GitHub, Slack and Google API tokens, and private key blocks.
+
+Add your own field names with `secretKeys`, or turn masking off with `maskSecrets: false`.
+
+To change or drop lines yourself, pass `beforeSend`. It runs after masking and gets the line that's about to be queued. Return the line to send it, or `null` to drop it:
+
+```ts
+const tailcove = init({
+    key: 'your-browser-key',
+    secretKeys: ['customer_ssn'],
+    beforeSend(line) {
+        if (line.message.startsWith('ResizeObserver loop')) {
+            return null; // harmless browser noise
+        }
+
+        return { ...line, context: { ...line.context, release: '2026.11.29' } };
+    },
+});
+```
+
+If `beforeSend` throws, the error goes to `onError` and the masked line is sent as it was, so a bug in the hook doesn't cost you the log.
+
 ## Options
 
 | Option | Default | What it does |
@@ -87,12 +113,15 @@ Captured errors use the same structured shape as every Tailcove client (`class`,
 | `timeoutMs` | `2000` | How long a delivery attempt may take before giving up. |
 | `context` | `{}` | Fields added to every line. Per-call context wins if keys clash. |
 | `enabled` | `true` | Set `false` to turn the client off. Nothing is buffered or sent. |
-| `onError` | — | Called with the error when a batch fails to send. Without it, failures are dropped silently. |
+| `onError` | — | Called with the error when a batch fails to send or `beforeSend` throws. Without it, failures are dropped silently. |
 | `captureWindowErrors` | `false` | Capture uncaught errors. |
 | `captureUnhandledRejections` | `false` | Capture unhandled promise rejections. |
 | `captureConsoleErrors` | `false` | Capture `console.error(...)` calls. |
 | `consoleSampleRate` | `1` | Fraction of `console.error` calls kept when `captureConsoleErrors` is on. |
 | `traceLimit` | `10` | Stack frames kept for each captured error. |
+| `maskSecrets` | `true` | Mask passwords, tokens and keys before a line is queued. Set `false` to send lines exactly as logged. |
+| `secretKeys` | `[]` | Extra field names to treat as secret, like `customer_ssn`. Case, `-`, `_`, `.` and spaces are ignored. |
+| `beforeSend` | — | Called with each line after masking. Return the line, changed or not, or `null` to drop it. |
 
 ## What gets added automatically
 
