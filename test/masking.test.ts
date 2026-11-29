@@ -84,6 +84,27 @@ describe('secret masking in the client', () => {
         expect(line.context.account).toEqual({ password: '[redacted]' });
     });
 
+    it("sends session ids and the client's own page fields intact", async () => {
+        const fetchMock = stubFetchOk();
+        vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(
+            'Mozilla/5.0 (token=abc123) Test/1.0',
+        );
+        const client = new Tailcove({
+            key: 'k',
+            context: { session_id: 'sess_01jbx5q8k7' },
+        });
+
+        client.info('page view', { sessionId: 'abc123' });
+        const [line] = await sentLines(client, fetchMock);
+
+        expect(line.context).toMatchObject({
+            session_id: 'sess_01jbx5q8k7',
+            sessionId: 'abc123',
+            userAgent: 'Mozilla/5.0 (token=abc123) Test/1.0',
+            viewport: { width: window.innerWidth, height: window.innerHeight },
+        });
+    });
+
     it('masks the global context too', async () => {
         const fetchMock = stubFetchOk();
         const client = new Tailcove({ key: 'k', context: { apiToken: 'abc' } });

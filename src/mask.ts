@@ -38,7 +38,6 @@ const SECRET_KEYS = [
     'cookies',
     'setcookie',
     'jwt',
-    'sessionid',
     'credentials',
     'credential',
     'dsn',
@@ -234,6 +233,21 @@ export function maskSecretValues(
         }
 
         const valueStart = quote === '' ? j : j + 1;
+
+        // Already masked (by an earlier pass or by the app): left as it is,
+        // so masking twice changes nothing.
+        const placeholder = text.startsWith(REDACTED, valueStart)
+            ? REDACTED
+            : text.startsWith(KEY, valueStart)
+              ? KEY
+              : '';
+
+        if (placeholder !== '') {
+            i = Math.max(i, valueStart + placeholder.length);
+
+            continue;
+        }
+
         let valueEnd = valueStart;
 
         if (quote !== '') {

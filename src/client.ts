@@ -4,7 +4,7 @@ import {
     registerForLifecycleFlush,
     unregisterFromLifecycleFlush,
 } from './lifecycle.js';
-import { MASK_FAILED, maskLine, secretKeySet } from './mask.js';
+import { MASK_FAILED, maskLine, maskText, secretKeySet } from './mask.js';
 import { sendViaBeacon, sendViaFetch } from './transport.js';
 import type { LogContext, LogLevel, LogLine, TailcoveOptions } from './types.js';
 
@@ -64,11 +64,7 @@ export class Tailcove {
             const line = this.prepare({
                 message,
                 level: normalizeLevel(level),
-                context: {
-                    ...pageContext(),
-                    ...this.globalContext,
-                    ...context,
-                },
+                context: { ...this.globalContext, ...context },
                 host:
                     typeof window !== 'undefined'
                         ? window.location.hostname
@@ -197,20 +193,33 @@ export class Tailcove {
     }
 
     /**
-     * Masks a line (unless maskSecrets is off), then runs beforeSend on it.
-     * Returns null when the hook drops the line. If masking itself fails,
-     * the line goes out with a placeholder message and no context rather
-     * than unmasked; if the hook throws or returns something that isn't a
-     * line, the masked line is sent as it was.
+     * Masks what the app passed in (unless maskSecrets is off), adds the
+     * client's own page fields underneath it, then runs beforeSend. The
+     * page fields aren't walked, so they arrive as the client made them;
+     * only the URL's text is masked, because a query string can carry a
+     * reset token. Returns null when the hook drops the line. If masking
+     * itself fails, the line goes out with a placeholder message and no
+     * context rather than unmasked; if the hook throws or returns something
+     * that isn't a line, the masked line is sent as it was.
      */
     private prepare(line: LogLine): LogLine | null {
+        const page = pageContext();
+
         if (this.maskSecrets) {
             try {
-                line = maskLine(line, this.secretKeys);
+                const masked = maskLine(line, this.secretKeys);
+
+                if (typeof page.url === 'string') {
+                    page.url = maskText(page.url, this.secretKeys);
+                }
+
+                line = { ...masked, context: { ...page, ...masked.context } };
             } catch (error) {
                 this.handleError(error);
                 line = { ...line, message: MASK_FAILED, context: {} };
             }
+        } else {
+            line = { ...line, context: { ...page, ...line.context } };
         }
 
         if (!this.beforeSend) {

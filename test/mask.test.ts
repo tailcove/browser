@@ -93,6 +93,8 @@ describe('isSecretKey', () => {
         'secretary',
         'tokens',
         'has_password_reset',
+        'session_id',
+        'sessionId',
         '',
     ])('does not treat "%s" as secret', (key) => {
         expect(isSecretKey(key)).toBe(false);
@@ -123,6 +125,36 @@ describe('keys on text', () => {
     it.each(keyVectors)('%s', (input, output) => {
         expect(maskKeys(input)).toBe(output);
         expect(maskText(input)).toBe(output);
+    });
+});
+
+describe('masking twice changes nothing', () => {
+    it.each([
+        'GET /reset?token=[redacted]&x=1',
+        'api_key=[key] next',
+        '{"password":"[redacted]","n":1}',
+        'Authorization: [redacted]',
+    ])('leaves the already masked %s unchanged', (input) => {
+        expect(maskText(input)).toBe(input);
+    });
+
+    it.each([...secretVectors, ...keyVectors])(
+        'mask(mask(x)) == mask(x) for %s',
+        (input) => {
+            const once = maskText(input);
+
+            expect(maskText(once)).toBe(once);
+        },
+    );
+
+    it('holds for the context vector', () => {
+        const once = maskContext({
+            request: { headers: { Authorization: 'Bearer abc' } },
+            note: 'key sk_live_51Hx2abcDEF123ghiJKL here, token=abc',
+            api_key: 'x',
+        });
+
+        expect(maskContext(once)).toEqual(once);
     });
 });
 
